@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <!-- スマホでの拡大縮小を禁止し、アプリライクにする設定 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Tetris</title>
+    <style>
+        /* デフォルトのタッチ操作（スクロールやピンチズーム）を無効化 */
+        * {
+            box-sizing: border-box;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            /* 深海・ダークモード風の背景 */
+            background: radial-gradient(circle at top, #1e293b, #020617);
+            color: #fff;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            height: 100vh;
+            height: 100dvh; /* iOS Safari対応 */
+            overflow: hidden;
+        }
+
+        #game-container {
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+            width: 100%;
+            max-width: 500px;
+            padding: 10px;
+        }
+
+        /* 上部 UI (スコアとNEXT) */
+        #header {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 10px;
+            height: 80px;
+        }
+
+        .info-box {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(0, 255, 255, 0.3);
+            border-radius: 8px;
+            padding: 5px 10px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            flex: 1;
+            margin: 0 5px;
+            box-shadow: 0 0 10px rgba(0, 255, 255, 0.1);
+        }
+
+        .label {
+            font-size: 12px;
+            color: #0ff;
+            letter-spacing: 2px;
+            margin-bottom: 5px;
+            text-shadow: 0 0 5px rgba(0, 255, 255, 0.8);
+        }
+
+        #score {
+            font-size: 24px;
+            font-weight: bold;
+        }
+
+        #next-canvas {
+            width: 50px;
+            height: 50px;
+        }
+
+        /* メインゲーム画面 */
+        #board-container {
+            position: relative;
+            flex: 1;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 0;
+        }
+
+        #game-canvas {
+            height: 100%;
+            aspect-ratio: 1 / 2;
+            background: rgba(0, 0, 0, 0.6);
+            border: 2px solid rgba(0, 255, 255, 0.5);
+            border-radius: 8px;
+            box-shadow: 0 0 20px rgba(0, 255, 255, 0.2), inset 0 0 15px rgba(0, 255, 255, 0.1);
+        }
+
+        /* ゲームオーバー画面 */
+        #game-over {
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(0, 0, 0, 0.8);
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            border-radius: 8px;
+            backdrop-filter: blur(3px);
+        }
+
+        #game-over h2 {
+            color: #ff0055;
+            text-shadow: 0 0 10px #ff0055;
+            font-size: 32px;
+            margin-bottom: 20px;
+        }
+
+        #retry-btn {
+            background: #0ff;
+            color: #000;
+            border: none;
+            padding: 12px 30px;
+            font-size: 18px;
+            font-weight: bold;
+            border-radius: 25px;
+            box-shadow: 0 0 15px #0ff;
+            cursor: pointer;
+        }
+
+        /* オンスクリーンコントローラー */
+        #controls {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 8px;
+            margin-top: 15px;
+            padding-bottom: 10px;
+        }
+
+        .control-btn {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-radius: 12px;
+            color: white;
+            font-size: 24px;
+            padding: 15px 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+            cursor: pointer;
+        }
+
+        .control-btn:active {
+            background: rgba(255, 255, 255, 0.25);
+            transform: translateY(2px);
+            box-shadow: 0 2px 3px rgba(0,0,0,0.3);
+        }
+
+        #btn-left { grid-column: 1; grid-row: 1; }
+        #btn-down { grid-column: 2; grid-row: 1; }
+        #btn-right { grid-column: 3; grid-row: 1; }
+        #btn-rot { grid-column: 1 / 3; grid-row: 2; font-size: 18px; font-weight: bold;}
+        #btn-drop { grid-column: 3; grid-row: 2; font-size: 18px; font-weight: bold;}
+
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div id="header">
+        <div class="info-box">
+            <div class="label">SCORE</div>
+            <div id="score">0</div>
+        </div>
+        <div class="info-box">
+            <div class="label">NEXT</div>
+            <canvas id="next-canvas" width="80" height="80"></canvas>
+        </div>
+    </div>
+
+    <div id="board-container">
+        <!-- 論理サイズ 200x400 (10x20グリッド、1ブロック20px) -->
+        <canvas id="game-canvas" width="200" height="400"></canvas>
+        <div id="game-over">
+            <h2>GAME OVER</h2>
+            <button id="retry-btn">RETRY</button>
+        </div>
+    </div>
+
+    <div id="controls">
+        <div class="control-btn" id="btn-left">⬅️</div>
+        <div class="control-btn" id="btn-down">⬇️</div>
+        <div class="control-btn" id="btn-right">➡️</div>
+        <div class="control-btn" id="btn-rot">🔄 ROTATE</div>
+        <div class="control-btn" id="btn-drop">⏬ DROP</div>
+    </div>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const canvas = document.getElementById('game-canvas');
+    const ctx = canvas.getContext('2d');
+    const nextCanvas = document.getElementById('next-canvas');
+    const nextCtx = nextCanvas.getContext('2d');
+    
+    const ROWS = 20;
+    const COLS = 10;
+    const BLOCK_SIZE = 20;
+
+    let board = createMatrix(COLS, ROWS);
+    let score = 0;
+    let isGameOver = false;
+    let dropCounter = 0;
+    let dropInterval = 1000;
+    let lastTime = 0;
+    let requestID;
+
+    // ネオンカラーの設定
+    const COLORS = {
+        'I': '#00ffff', // Cyan
+        'J': '#2563eb', // Blue
+        'L': '#f97316', // Orange
+        'O': '#eab308', // Yellow
+        'S': '#22c55e', // Green
+        'T': '#a855f7', // Purple
+        'Z': '#ef4444'  // Red
+    };
+
+    const SHAPES = {
+        'I': [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]],
+        'J': [[1,0,0],[1,1,1],[0,0,0]],
+        'L': [[0,0,1],[1,1,1],[0,0,0]],
+        'O': [[1,1],[1,1]],
+        'S': [[0,1,1],[1,1,0],[0,0,0]],
+        'T': [[0,1,0],[1,1,1],[0,0,0]],
+        'Z': [[1,1,0],[0,1,1],[0,0,0]]
+    };
+
+    let piecesBag = [];
+    let player = { pos: {x: 0, y: 0}, matrix: null, color: null };
+    let nextPlayer = { matrix: null, color: null };
+
+    // マトリックス生成
+    function createMatrix(w, h) {
+        const matrix = [];
+        while (h--) matrix.push(new Array(w).fill(0));
+        return matrix;
+    }
+
+    // 7種1セットのバッグシステム（偏り防止）
+    function getNextPiece() {
+        if (piecesBag.length === 0) {
+            piecesBag = ['I', 'J', 'L', 'O', 'S', 'T', 'Z'];
+            for (let i = piecesBag.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [piecesBag[i], piecesBag[j]] = [piecesBag[j], piecesBag[i]];
+            }
+        }
+        const type = piecesBag.pop();
+        return { matrix: SHAPES[type], color: COLORS[type] };
+    }
+
+    // ブロック描画（ネオン効果）
+    function drawBlock(context, x, y, color, isGhost = false) {
+        const s = BLOCK_SIZE;
+        context.fillStyle = color;
+
+        if (isGhost) {
+            context.globalAlpha = 0.2;
+            context.fillRect(x + 1, y + 1, s - 2, s - 2);
+            context.strokeStyle = color;
+            context.lineWidth = 1;
+            context.strokeRect(x + 1, y + 1, s - 2, s - 2);
+            context.globalAlpha = 1.0;
+            return;
+        }
+
+        // ネオンの光彩
+        context.shadowBlur = 10;
+        context.shadowColor = color;
+        context.fillRect(x + 1, y + 1, s - 2, s - 2);
+
+        // 立体感ハイライト
+        context.shadowBlur = 0;
+        context.fillStyle = 'rgba(255,255,255,0.4)';
+        context.fillRect(x + 2, y + 2, s - 4, 2);
+        context.fillStyle = 'rgba(0,0,0,0.4)';
+        context.fillRect(x + 2, y + s - 4, s - 4, 2);
+    }
+
+    // マトリックス描画
+    function drawMatrix(matrix, offset, context, isGhost = false) {
+        matrix.forEach((row, y) => {
+            row.forEach((value, x) => {
+                if (value !== 0) {
+                    const color = typeof value === 'string' ? value : (isGhost ? player.color : player.color);
+                    drawBlock(context, (x + offset.x) * BLOCK_SIZE, (y + offset.y) * BLOCK_SIZE, color, isGhost);
+                }
+            });
+        });
+    }
+
+    // 画面全体の描画
+    function draw() {
+        // キャンバスリセット
+        ctx.fillStyle = 'rgba(0, 0, 0, 1)';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // ボードの描画
+        drawMatrix(board, {x: 0, y: 0}, ctx);
+
+        // ゴースト（落下位置プレビュー）の描画
+        if (player.matrix && !isGameOver) {
+            const ghost = { matrix: player.matrix, pos: { x: player.pos.x, y: player.pos.y } };
+            while (!collide(board, ghost)) {
+                ghost.pos.y++;
+            }
+            ghost.pos.y--;
+            drawMatrix(ghost.matrix, ghost.pos, ctx, true);
+        }
+
+        // 現在の操作ブロックの描画
+        if (player.matrix && !isGameOver) {
+            drawMatrix(player.matrix, player.pos, ctx);
+        }
+    }
+
+    // NEXTブロックの描画
+    function drawNext() {
+        nextCtx.clearRect(0, 0, nextCanvas.width, nextCanvas.height);
+        if (!nextPlayer.matrix) return;
+        
+        const m = nextPlayer.matrix;
+        const w = m[0].length * BLOCK_SIZE;
+        const h = m.length * BLOCK_SIZE;
+        const offsetX = (nextCanvas.width - w) / 2;
+        const offsetY = (nextCanvas.height - h) / 2;
+
+        m.forEach((row, y) => {
+            row.forEach((value, x) => {
+                if (value !== 0) {
+                    drawBlock(nextCtx, x * BLOCK_SIZE + offsetX, y * BLOCK_SIZE + offsetY, nextPlayer.color);
+                }
+            });
+        });
+    }
+
+    // 衝突判定
+    function collide(board, piece) {
+        const m = piece.matrix;
+        const o = piece.pos;
+        for (let y = 0; y < m.length; ++y) {
+            for (let x = 0; x < m[y].length; ++x) {
+                if (m[y][x] !== 0 &&
+                   (board[y + o.y] === undefined || board[y + o.y][x + o.x] === undefined || board[y + o.y][x + o.x] !== 0)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // ブロックをボードに固定
+    function merge(board, piece) {
+        piece.matrix.forEach((row, y) => {
+            row.forEach((value, x) => {
+                if (value !== 0) {
+                    board[y + piece.pos.y][x + piece.pos.x] = piece.color;
+                }
+            });
+        });
+    }
+
+    // 回転処理 (右回転)
+    function rotate(matrix) {
+        const N = matrix.length;
+        return matrix.map((row, i) => row.map((val, j) => matrix[N - 1 - j][i]));
+    }
+
+    // ライン消去とスコア計算
+    function sweep() {
+        let linesCleared = 0;
+        outer: for (let y = board.length - 1; y >= 0; --y) {
+            for (let x = 0; x < board[y].length; ++x) {
+                if (board[y][x] === 0) continue outer;
+            }
+            const row = board.splice(y, 1)[0].fill(0);
+            board.unshift(row);
+            ++y; // ずれたインデックスを補正
+            linesCleared++;
+        }
+        
+        if (linesCleared > 0) {
+            const scores = [0, 100, 300, 500, 800];
+            score += scores[linesCleared];
+            document.getElementById('score').innerText = score;
+            // スピードアップ
+            dropInterval = Math.max(100, 1000 - (Math.floor(score / 1000) * 100));
+        }
+    }
+
+    // 新しいブロックをセット
+    function playerReset() {
+        if (!nextPlayer.matrix) Object.assign(nextPlayer, getNextPiece());
+        
+        Object.assign(player, nextPlayer);
+        Object.assign(nextPlayer, getNextPiece());
+        
+        player.pos.y = 0;
+        player.pos.x = Math.floor((COLS / 2) - (player.matrix[0].length / 2));
+        
+        drawNext();
+
+        // 登場直後に衝突したらゲームオーバー
+        if (collide(board, player)) {
+            isGameOver = true;
+            document.getElementById('game-over').style.display = 'flex';
+        }
+    }
+
+    // プレイヤーの操作関数
+    function playerDrop() {
+        if(isGameOver) return;
+        player.pos.y++;
+        if (collide(board, player)) {
+            player.pos.y--;
+            merge(board, player);
+            playerReset();
+            sweep();
+        }
+        dropCounter = 0;
+        draw();
+    }
+
+    function hardDrop() {
+        if(isGameOver) return;
+        while (!collide(board, player)) {
+            player.pos.y++;
+        }
+        player.pos.y--;
+        merge(board, player);
+        playerReset();
+        sweep();
+        dropCounter = 0;
+        draw();
+    }
+
+    function playerMove(dir) {
+        if(isGameOver) return;
+        player.pos.x += dir;
+        if (collide(board, player)) {
+            player.pos.x -= dir;
+        }
+        draw();
+    }
+
+    function playerRotate() {
+        if(isGameOver) return;
+        const pos = player.pos.x;
+        let offset = 1;
+        player.matrix = rotate(player.matrix);
+        // 壁蹴り（Wall Kick）処理
+        while (collide(board, player)) {
+            player.pos.x += offset;
+            offset = -(offset + (offset > 0 ? 1 : -1));
+            if (offset > player.matrix[0].length) {
+                // 回転不能なら元に戻す
+                player.matrix = rotate(rotate(rotate(player.matrix)));
+                player.pos.x = pos;
+                return;
+            }
+        }
+        draw();
+    }
+
+    // ゲームループ
+    function update(time = 0) {
+        if (isGameOver) return;
+        const deltaTime = time - lastTime;
+        lastTime = time;
+
+        dropCounter += deltaTime;
+        if (dropCounter > dropInterval) {
+            playerDrop();
+        }
+
+        draw();
+        requestID = requestAnimationFrame(update);
+    }
+
+    // ゲームリセット
+    function resetGame() {
+        board = createMatrix(COLS, ROWS);
+        score = 0;
+        dropInterval = 1000;
+        document.getElementById('score').innerText = score;
+        document.getElementById('game-over').style.display = 'none';
+        isGameOver = false;
+        piecesBag = [];
+        nextPlayer.matrix = null;
+        playerReset();
+        lastTime = performance.now();
+        cancelAnimationFrame(requestID);
+        update();
+    }
+
+    // ==========================================
+    // 入力イベント（ボタン・キー・スワイプ）
+    // ==========================================
+
+    // オンスクリーンボタン設定
+    const bindBtn = (id, action) => {
+        const btn = document.getElementById(id);
+        // スマホ用
+        btn.addEventListener('touchstart', (e) => { e.preventDefault(); action(); }, {passive: false});
+        // PC用フォールバック
+        btn.addEventListener('mousedown', (e) => { e.preventDefault(); action(); });
+    };
+
+    bindBtn('btn-left', () => playerMove(-1));
+    bindBtn('btn-right', () => playerMove(1));
+    bindBtn('btn-down', playerDrop);
+    bindBtn('btn-rot', playerRotate);
+    bindBtn('btn-drop', hardDrop);
+    
+    document.getElementById('retry-btn').addEventListener('click', resetGame);
+    document.getElementById('retry-btn').addEventListener('touchstart', (e) => { e.preventDefault(); resetGame(); }, {passive: false});
+
+    // キーボード操作 (PCデバッグ用)
+    document.addEventListener('keydown', event => {
+        if(isGameOver) return;
+        switch (event.keyCode) {
+            case 37: playerMove(-1); break; // Left
+            case 39: playerMove(1); break;  // Right
+            case 40: playerDrop(); break;   // Down
+            case 38: playerRotate(); break; // Up (Rotate)
+            case 32: hardDrop(); break;     // Space (Hard Drop)
+        }
+    });
+
+    // スワイプ操作 (キャンバス上のみで判定)
+    let touchX = null;
+    let touchY = null;
+    let touchStartTime = 0;
+    let hasMoved = false;
+
+    canvas.addEventListener('touchstart', e => {
+        touchX = e.touches[0].clientX;
+        touchY = e.touches[0].clientY;
+        touchStartTime = Date.now();
+        hasMoved = false;
+        e.preventDefault();
+    }, {passive: false});
+
+    canvas.addEventListener('touchmove', e => {
+        if (!touchX || !touchY || isGameOver) return;
+        let xUp = e.touches[0].clientX;
+        let yUp = e.touches[0].clientY;
+        
+        let xDiff = touchX - xUp;
+        let yDiff = touchY - yUp;
+        
+        // 連続スワイプ移動
+        if (Math.abs(xDiff) > 30) {
+            if (xDiff > 0) playerMove(-1);
+            else playerMove(1);
+            touchX = xUp; 
+            hasMoved = true;
+        }
+        // 下スワイプでソフトドロップ
+        if (yDiff < -30) {
+            playerDrop();
+            touchY = yUp;
+            hasMoved = true;
+        }
+        // 上スワイプでハードドロップ
+        if (yDiff > 40) {
+            hardDrop();
+            touchY = yUp;
+            hasMoved = true;
+        }
+        e.preventDefault();
+    }, {passive: false});
+
+    canvas.addEventListener('touchend', e => {
+        // 動かさずに短くタップしたら回転
+        if (!hasMoved && !isGameOver) {
+            if (Date.now() - touchStartTime < 200) {
+                playerRotate();
+            }
+        }
+        touchX = null;
+        touchY = null;
+        e.preventDefault();
+    }, {passive: false});
+
+    // 初期化スタート
+    playerReset();
+    update();
+});
+</script>
+
+</body>
+</html>
